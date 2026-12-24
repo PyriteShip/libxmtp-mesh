@@ -1,0 +1,135 @@
+name: mesh android AAR
+run-name: mesh AAR ${{ inputs.ref || 'xmtp-mesh/android' }}
+
+# Builds org.xmtp:android:<version> (the mesh AAR, its .pom and .module) from a
+# commit of this fork with sdks/android/dev/publish-mesh-local, the same script
+# a developer runs, and keeps the three files as a run artifact. With `release`
+# checked it also publishes them as the GitHub Release android-<version>, which
+# is where pyrite-chat's mobile/mesh-artifacts.json fetches them from.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build
+        required: true
+        default: xmtp-mesh/android
+        type: string
+      release:
+        description: Publish the files as the GitHub Release android-<version>
+        required: true
+        default: false
+        type: boolean
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/mesh-android-aar.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mesh-android-aar-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  NDK_VERSION: 27.1.12297006
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: build the AAR
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      # Four release builds of the Rust workspace need more than the stock free space.
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell /usr/share/swift /usr/local/julia* /usr/share/miniconda \
+            /usr/local/share/chromium /opt/google/chrome /opt/microsoft/msedge /opt/az /usr/share/az_* \
+            2>/dev/null || true
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || 'xmtp-mesh/android' }}
+
+      - name: Read the version
+        id: version
+        run: |
+          echo "version=$(grep '^version=' sdks/android/gradle.properties | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ndk;${{ env.NDK_VERSION }}
+
+      - name: Set up Rust targets and cargo-ndk
+        run: |
+          rustup show
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: Build and publish to ~/.m2
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: sdks/android/dev/publish-mesh-local
+
+      - name: Collect the files
+        id: collect
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir out
+          cp "$HOME/.m2/repository/org/xmtp/android/$VERSION/android-$VERSION".{aar,pom,module} out/
+          (cd out && sha256sum ./* | tee SHA256SUMS)
+          {
+            echo "### org.xmtp:android:$VERSION"
+            echo "Built from \`$(git rev-parse HEAD)\`"
+            echo '```'
+            cat out/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the files
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-${{ steps.version.outputs.version }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: publish the GitHub Release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-${{ needs.build.outputs.version }}
+          path: out
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          gh release create "android-$VERSION" -R "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "android-$VERSION" --notes "org.xmtp:android:$VERSION, built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            "out/android-$VERSION.aar" "out/android-$VERSION.pom" "out/android-$VERSION.module"
