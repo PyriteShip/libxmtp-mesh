@@ -34,6 +34,9 @@ concurrency:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   NDK_VERSION: 27.1.12297006
+  # rust-toolchain.toml says "stable", and a newer stable than the code was
+  # written against rejects some dependencies; build with a fixed release.
+  RUSTUP_TOOLCHAIN: 1.92.0
   CARGO_INCREMENTAL: '0'
   CARGO_TERM_COLOR: never
 
@@ -79,7 +82,7 @@ jobs:
 
       - name: Set up Rust targets and cargo-ndk
         run: |
-          rustup show
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
           cargo install cargo-ndk --locked
 
