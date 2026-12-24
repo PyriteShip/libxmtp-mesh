@@ -1,0 +1,43 @@
+name: mesh release from a build run
+run-name: release android-4.10.0-rc2-mesh.12
+
+# Publishes the files an earlier build run kept as an artifact as a GitHub
+# Release, after checking each sha256. The run, tag, target commit and hashes
+# are the values below; editing this file on a claude/ branch runs it.
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/mesh-release-from-run.yml']
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-4.10.0-rc2-mesh.12
+          path: out
+          run-id: 51472057212
+          github-token: ${{ github.token }}
+      - name: Check the hashes and create the release
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c - <<'SUMS'
+          70b3a0b40b1c76efb345546fb8532f863fc1d16b8c51f3cb3b097d6ecf00ed65  android-4.10.0-rc2-mesh.12.aar
+          c8e1ece1091deb79d03b50ba6f7c9a770495ab2632eb5af93af119642d5fe73a  android-4.10.0-rc2-mesh.12.module
+          64c44e550508ed547181449591c323016562863338b3186634bfa23959dd947a  android-4.10.0-rc2-mesh.12.pom
+          SUMS
+          gh release create "android-4.10.0-rc2-mesh.12" -R "$GITHUB_REPOSITORY" --target "1d58d5276d780dab1f6c81ea16b9fa894f9aa221" --title "android-4.10.0-rc2-mesh.12" \
+            --notes "Built by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/51472057212" \
+            android-4.10.0-rc2-mesh.12.aar android-4.10.0-rc2-mesh.12.pom android-4.10.0-rc2-mesh.12.module
